@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from .. import bambu, pipeline, preview3d, project, segment
 from ..history import History, Snapshot
-from ..params import LIMITS, Params
+from ..params import LIMITS, Params, snap_layers
 from .color_row import ColorRow
 from .image_view import ImageView
 from .view3d import View3D
@@ -207,9 +207,13 @@ class MainWindow(QMainWindow):
         f.addRow("Largura:", self.sp_w)
         self.lbl_h = QLabel("—"); f.addRow("Altura (proporcional):", self.lbl_h)
         self.sp_base = self._dspin("base_mm", 0.5, " mm")
-        f.addRow("Espessura da base:", self.sp_base)
         self.sp_relief = self._dspin("relief_mm", 0.2, " mm")
-        f.addRow("Relevo das cores:", self.sp_relief)
+        self.lbl_base_layers, self.lbl_relief_layers = QLabel(), QLabel()
+        for text, sp, lbl in (("Espessura da base:", self.sp_base, self.lbl_base_layers),
+                              ("Relevo das cores:", self.sp_relief, self.lbl_relief_layers)):
+            row = QHBoxLayout(); row.addWidget(sp); row.addWidget(lbl, 1)
+            sp.valueChanged.connect(self.update_layers)
+            f.addRow(text, row)
         return g
 
     def _group_bambu(self):
@@ -225,6 +229,7 @@ class MainWindow(QMainWindow):
             cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(18)
         self.cb_machine.currentTextChanged.connect(self.machine_changed)
+        self.cb_process.currentTextChanged.connect(self.process_changed)
         f.addRow("Impressora:", self.cb_machine)
         f.addRow("Processo:", self.cb_process)
         f.addRow("Filamento:", self.cb_filament)
@@ -291,6 +296,36 @@ class MainWindow(QMainWindow):
             if i < 0:
                 i = cb.findText(default or "")
             cb.setCurrentIndex(max(i, 0))
+
+    def process_preset(self):
+        name = self.cb_process.currentText()
+        return self.db.resolve("process", name) if self.db and self.db.ok and name else None
+
+    def fitted_params(self):
+        """Params with base and relief as they will print; raises ValueError for a relief under half a layer."""
+        return pipeline.fit_heights(self.read_params(), self.process_preset())[0]
+
+    def update_layers(self):
+        lh = pipeline.layer_heights(self.process_preset() or {})
+        if lh is None or lh[0] <= 0:
+            self.lbl_base_layers.clear(); self.lbl_relief_layers.clear()
+            return
+        base, nb, relief, nr = snap_layers(self.sp_base.value(), self.sp_relief.value(), *lh)
+
+        def text(mm, n):
+            mm = f"{mm:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+            return f"= {mm} mm, {n} camada{'s' if n != 1 else ''}"
+        self.lbl_base_layers.setText(text(base, nb))
+        self.lbl_relief_layers.setText(text(relief, nr) if nr else "⚠ menos de meia camada")
+
+    def process_changed(self):
+        self.update_layers()
+        if self.analysis is None:
+            return
+        if self.tabs.currentWidget() is self.view3d:
+            self.run_model()
+        else:
+            self.dirty3d = True
 
     # ---------- image / analysis ----------
     def open_image(self):
@@ -539,7 +574,12 @@ class MainWindow(QMainWindow):
     def run_model(self):
         self.req3d += 1
         self.dirty3d = False
-        t = Task(self.req3d, preview3d.build, self.analysis, copy.deepcopy(self.palette), self.read_params())
+        try:
+            params = self.fitted_params()
+        except ValueError as e:
+            self.view3d.show_message(str(e))
+            return
+        t = Task(self.req3d, preview3d.build, self.analysis, copy.deepcopy(self.palette), params)
         t.signals.done.connect(self.model_done)
         t.signals.failed.connect(self.model_failed)
         self.pool.start(t)
@@ -602,6 +642,7 @@ class MainWindow(QMainWindow):
             sp.blockSignals(True); sp.setValue(v); sp.blockSignals(False)
         self.ck_lines.blockSignals(True); self.ck_lines.setChecked(st.values[-1]); self.ck_lines.blockSignals(False)
         self.read_params()
+        self.update_layers()
         self.debounce.stop()
         self.disarm()
         self.req += 1                  # why: drops a detection still running with the undone values
@@ -732,6 +773,7 @@ class MainWindow(QMainWindow):
         self.cb_bg.blockSignals(False); self.ck_lines.blockSignals(False)
         for sp in self.param_fields.values():
             sp.blockSignals(False)
+        self.update_layers()
         self.ck_check.setChecked(p.check)
         self.ed_name.setText(p.name)
         self.ed_out.setText(os.path.join(os.path.dirname(os.path.abspath(path)), "img2bambu_saida"))
