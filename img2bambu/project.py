@@ -40,6 +40,7 @@ class Project:
     filament: str = ""
     check: bool = True
     name: str = ""
+    plate: str = ""                # empty = the printer's default plate
     rgba: np.ndarray = None        # decoded image, filled by load
     notes: list = field(default_factory=list)   # what load had to replace, for the log
 
@@ -64,7 +65,7 @@ def settings(p: Project):
             "centers": [[float(v) for v in c] for c in an.centers],
             "samples": [list(c) for c in an.samples],
         },
-        "presets": {k: getattr(p, k) for k in PRESET_KEYS},
+        "presets": {**{k: getattr(p, k) for k in PRESET_KEYS}, "plate": p.plate},
         "check": p.check,
         "name": p.name,
     }
@@ -251,6 +252,8 @@ def _build(d, image, labels_png, lab_png):
     n = len(palette.colors)
     raw = _typed(d.get("presets", {}), dict, "presets")
     presets = {k: _setting(raw, k, "", notes) for k in PRESET_KEYS}
+    # why: files older than the plate choice get the printer's default without a note
+    presets["plate"] = _typed(raw["plate"], str, "plate") if "plate" in raw else ""
     check = _setting(d, "check", True, notes)
     name = _file_name(_setting(d, "name", os.path.splitext(image_name)[0], notes), notes)
     # why: k-means adds up in float32, so a center of a large white area drifts past 255; kept exact, never clipped

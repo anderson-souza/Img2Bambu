@@ -43,7 +43,7 @@ from .worker import Task
 PROJECT_FILTER = f"Projeto Img2Bambu (*{project.SUFFIX})"
 TITLE = "Img2Bambu — imagem para 3MF multicor"
 DEFAULT_MACHINE = "Bambu Lab A1 0.4 nozzle"
-PRESETS = "Impressora", "Processo", "Filamento"
+PRESETS = "Impressora", "Processo", "Filamento", "Mesa"
 IMG_FILTER = "Imagens (*.png *.jpg *.jpeg *.webp *.bmp)"
 
 
@@ -59,7 +59,7 @@ class MainWindow(QMainWindow):
         self.image = None               # (name, file bytes as loaded), None before the first image
         self.project_path = None
         self.saved_state = None         # project.settings at the last save or opening
-        self.kept_presets = "", "", ""  # names of the opened project while no presets are installed
+        self.kept_presets = "", "", "", ""  # names of the opened project while no presets are installed
         self.rgba = None
         self.analysis = None
         self.palette = None
@@ -123,7 +123,8 @@ class MainWindow(QMainWindow):
         }
         self._menu()
         for signal in (self.cb_machine.currentTextChanged, self.cb_process.currentTextChanged,
-                       self.cb_filament.currentTextChanged, self.ck_check.toggled, self.ed_name.textChanged):
+                       self.cb_filament.currentTextChanged, self.cb_plate.currentTextChanged, self.ck_check.toggled,
+                       self.ed_name.textChanged):
             signal.connect(self.update_title)
         self.last = self.snapshot()
         QShortcut(QKeySequence("Ctrl+Z"), self, self.undo)
@@ -224,7 +225,8 @@ class MainWindow(QMainWindow):
         row.addWidget(self.ed_exe); row.addWidget(b)
         f.addRow("Executável:", row)
         self.cb_machine, self.cb_process, self.cb_filament = QComboBox(), QComboBox(), QComboBox()
-        for cb in (self.cb_machine, self.cb_process, self.cb_filament):
+        self.cb_plate = QComboBox()
+        for cb in (self.cb_machine, self.cb_process, self.cb_filament, self.cb_plate):
             cb.setMaxVisibleItems(25)
             cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(18)
@@ -233,6 +235,7 @@ class MainWindow(QMainWindow):
         f.addRow("Impressora:", self.cb_machine)
         f.addRow("Processo:", self.cb_process)
         f.addRow("Filamento:", self.cb_filament)
+        f.addRow("Mesa:", self.cb_plate)
         self.ck_check = QCheckBox("Verificar fatiando após gerar (+~20 s)")
         self.ck_check.setChecked(self.settings.value("check", "true") == "true")
         f.addRow(self.ck_check)
@@ -296,6 +299,10 @@ class MainWindow(QMainWindow):
             if i < 0:
                 i = cb.findText(default or "")
             cb.setCurrentIndex(max(i, 0))
+        plates, default = self.db.plates(machine)
+        keep = self.settings.value("plate") if restore else self.cb_plate.currentText()
+        self.cb_plate.clear(); self.cb_plate.addItems(plates)
+        self.cb_plate.setCurrentText(keep if keep in plates else default)
 
     def process_preset(self):
         name = self.cb_process.currentText()
@@ -665,11 +672,11 @@ class MainWindow(QMainWindow):
 
     # ---------- project ----------
     def current_project(self):
-        presets = [cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament)]
+        presets = [cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament, self.cb_plate)]
         if not (self.db and self.db.ok):
             presets = self.kept_presets
-        return project.Project(*self.image, self.read_params(), self.palette, self.analysis, *presets,
-                               self.ck_check.isChecked(), self.ed_name.text())
+        return project.Project(*self.image, self.read_params(), self.palette, self.analysis, *presets[:3],
+                               self.ck_check.isChecked(), self.ed_name.text(), presets[3])
 
     def unsaved(self):
         # why: without a project nobody asked to keep the work, so there is nothing to warn about
@@ -795,7 +802,7 @@ class MainWindow(QMainWindow):
 
     def apply_presets(self, p):
         """Selects the project's presets; returns [(what, missing name, substitute or None)]."""
-        want = p.machine, p.process, p.filament
+        want = p.machine, p.process, p.filament, p.plate
         if not (self.db and self.db.ok):
             self.kept_presets = want
             return [(what, name, None) for what, name in zip(PRESETS, want, strict=True) if name]
@@ -810,7 +817,10 @@ class MainWindow(QMainWindow):
             i = cb.findText(name)
             if i >= 0:
                 cb.setCurrentIndex(i)
-        got = (cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament))
+        # why: a file without a plate gets the printer's default, not the plate left from the previous project
+        plate = p.plate if self.cb_plate.findText(p.plate) >= 0 else self.db.plates(self.cb_machine.currentText())[1]
+        self.cb_plate.setCurrentText(plate)
+        got = (cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament, self.cb_plate))
         return [(what, name, g) for what, name, g in zip(PRESETS, want, got, strict=True) if name and name != g]
 
     def warn_presets(self, missing):
@@ -849,9 +859,11 @@ class MainWindow(QMainWindow):
         if exe and os.path.isfile(exe) and self.db and self.db.ok and self.cb_process.currentText() \
                 and self.cb_filament.currentText():
             choice = pipeline.BambuChoice(exe, self.cb_machine.currentText(), self.cb_process.currentText(),
-                                          self.cb_filament.currentText(), self.ck_check.isChecked())
+                                          self.cb_filament.currentText(), self.ck_check.isChecked(),
+                                          self.cb_plate.currentText())
         for k, v in (("exe", exe), ("machine", self.cb_machine.currentText()),
                      ("process", self.cb_process.currentText()), ("filament", self.cb_filament.currentText()),
+                     ("plate", self.cb_plate.currentText()),
                      ("check", "true" if self.ck_check.isChecked() else "false")):
             self.settings.setValue(k, v)
         self.busy_export = True

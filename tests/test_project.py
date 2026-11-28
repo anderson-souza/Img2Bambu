@@ -50,7 +50,7 @@ def test_save_writes_the_format(tmp_path):
     assert m["image"] == p.image
     d = json.loads(m["project.json"])
     assert d == json.loads(json.dumps(project.settings(p)))
-    assert d["format"] == 1 and d["presets"] == {"machine": "M1", "process": "P1", "filament": "F1"}
+    assert d["format"] == 1 and d["presets"] == {"machine": "M1", "process": "P1", "filament": "F1", "plate": ""}
     assert d["name"] == "peça" and d["check"] is False and d["palette"]["merges"] == [[3, 2]]
     lab = np.array(Image.open(io.BytesIO(m["labels.png"])))
     assert np.array_equal(lab.astype(int) - 1, p.analysis.labels)
