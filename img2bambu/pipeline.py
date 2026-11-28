@@ -16,6 +16,7 @@ class BambuChoice:
     process: str
     filament: str
     check: bool = False
+    plate: str = ""             # empty = the printer's default plate
 
 
 @dataclass
@@ -72,6 +73,10 @@ def export(an, palette: Palette, params: Params, outdir, basename, choice: Bambu
     if choice and choice.exe:
         db = db or bambu.PresetDB()
         params, notes = fit_heights(params, db.resolve("process", choice.process))
+        plates, default = db.plates(choice.machine)
+        choice = replace(choice, plate=choice.plate or default)
+        if choice.plate not in plates:
+            raise ValueError(f"Mesa não aceita por {choice.machine}: {choice.plate}.")
     progress(5, "Separando cores…")
     sil_m, masks, prev = render(an, palette, params)
     progress(30, "Gerando malhas 3D…")
@@ -124,7 +129,11 @@ def _export_bambu(parts, colors, outdir, basename, choice, db, work, res, progre
     progress(65, "Criando projeto no Bambu Studio…")
     res.project = os.path.join(outdir, f"{basename}.3mf")
     bambu.export_project(choice.exe, db, minimal, res.project, choice.machine, choice.process,
-                         choice.filament, colors, _place_tower(parts, choice, db, res), workdir=work)
+                         choice.filament, colors, _place_tower(parts, choice, db, res), workdir=work,
+                         plate=choice.plate)
+    if db.plate_temp(choice.filament, choice.plate) == 0:
+        res.errors.append(f"O filamento {choice.filament} não tem temperatura para a mesa {choice.plate}: "
+                          "escolha outra mesa ou filamento.")
     if choice.check:
         progress(80, "Verificando (fatiando)…")
         res.check = bambu.slice_check(choice.exe, res.project, workdir=os.path.join(work, "slice"))

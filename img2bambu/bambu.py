@@ -13,6 +13,13 @@ FLATPAK_SYSTEM_BIN = "/var/lib/flatpak/exports/bin"
 FLUSH_DEFAULT = "280"
 FLUSH_VECTOR_DEFAULT = "140"
 TEMPLATE_META = ("name", "type", "from", "instantiation", "inherits")
+# invariant: values of `curr_bed_type`, checked by slicing with 2.9.1; key = filament bed temperature
+PLATE_TEMP = {"Cool Plate": "cool_plate_temp", "Engineering Plate": "eng_plate_temp",
+              "High Temp Plate": "hot_plate_temp", "Textured PEI Plate": "textured_plate_temp",
+              "Supertack Plate": "supertack_plate_temp"}
+# why: printer models name this plate by its label, which as `curr_bed_type` silently becomes Cool Plate
+PLATE_ALIASES = {"Smooth PEI Plate / High Temp Plate": "High Temp Plate"}
+DEFAULT_PLATE = "Textured PEI Plate"
 
 
 def is_linux():
@@ -178,6 +185,23 @@ class PresetDB:
         fil = (m.get("default_filament_profile") or [None])[0]
         return m.get("default_print_profile"), fil
 
+    def plates(self, machine):
+        """([plates the printer accepts], default plate), from its printer model."""
+        model = self.raw["machine"].get(self.resolve("machine", machine).get("printer_model") or "", (None, {}))[1]
+        names = [p.strip() for p in (model.get("not_support_bed_type") or "").split(";")]
+        refused = {PLATE_ALIASES.get(p, p) for p in names}
+        ok = [p for p in PLATE_TEMP if p not in refused]
+        default = next((p for p in (model.get("default_bed_type"), DEFAULT_PLATE) if p in ok), ok[0] if ok else "")
+        return ok, default
+
+    def plate_temp(self, filament, plate):
+        """Bed temperature of the filament on the plate, or None when the preset does not say."""
+        v = self.resolve("filament", filament).get(PLATE_TEMP.get(plate, ""))
+        try:
+            return float((v if isinstance(v, list) else [v])[0])
+        except (IndexError, TypeError, ValueError):
+            return None
+
     def bed(self, machine):
         m = self.resolve("machine", machine)
         try:
@@ -213,7 +237,7 @@ def _run(exe, args, timeout=900):
 
 
 def export_project(exe, db, minimal_3mf, out_path, machine, process, filament, colors, tower=None,
-                   workdir=None):
+                   workdir=None, plate=None):
     n = len(colors)
     work = workdir or tempfile.mkdtemp(prefix="img2bambu_")
     raw = os.path.join(work, "cli_export.3mf")
@@ -227,11 +251,11 @@ def export_project(exe, db, minimal_3mf, out_path, machine, process, filament, c
     if not os.path.isfile(raw):
         raise RuntimeError("Bambu Studio CLI não gerou o projeto 3MF.")
     filament_keys = set(db.resolve("filament", filament))
-    patch_project(raw, out_path, colors, filament_keys, tower)
+    patch_project(raw, out_path, colors, filament_keys, tower, plate)
     return out_path
 
 
-def patch_project(src, dst, colors, filament_keys=(), tower=None):
+def patch_project(src, dst, colors, filament_keys=(), tower=None, plate=None):
     """CLI export leaves per-filament arrays at length 1; GUI then rejects the config. Expand to N."""
     n = len(colors)
     with zipfile.ZipFile(src) as zin:
@@ -245,6 +269,8 @@ def patch_project(src, dst, colors, filament_keys=(), tower=None):
         d["filament_colour"] = list(colors)
         if "filament_multi_colour" in d:
             d["filament_multi_colour"] = list(colors)
+        if plate:
+            d["curr_bed_type"] = plate
         if tower:
             d["wipe_tower_x"], d["wipe_tower_y"] = [str(tower[0])], [str(tower[1])]
         # invariant: flush matrix is n*n with zero diagonal, vector is 2*n

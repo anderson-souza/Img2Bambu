@@ -52,6 +52,7 @@ def main(argv=None):
     ap.add_argument("--printer", default="Bambu Lab A1 0.4 nozzle")
     ap.add_argument("--process", default=None)
     ap.add_argument("--filament", default=None)
+    ap.add_argument("--plate", default=None, help="tipo de mesa, com o nome do Bambu Studio; padrão = o da impressora")
     ap.add_argument("--check", action="store_true", help="fatiar para verificar trocas de filamento")
     ap.add_argument("--stl-only", action="store_true")
     a = ap.parse_args(argv)
@@ -89,7 +90,10 @@ def main(argv=None):
             if preset not in db.raw[kind]:
                 ap.error(f"preset não instalado: {preset}. Informe outro com --{opt}." if preset else
                          f"a impressora '{a.printer}' não tem preset padrão. Informe um com --{opt}.")
-        choice = pipeline.BambuChoice(exe, a.printer, proc, fil, a.check)
+        plates, plate = db.plates(a.printer)
+        if a.plate and a.plate not in plates:
+            ap.error(f"mesa não aceita por {a.printer}: {a.plate}. Opções: {', '.join(plates)}")
+        choice = pipeline.BambuChoice(exe, a.printer, proc, fil, a.check, a.plate or plate)
     try:
         res = pipeline.export(an, an.palette, params, outdir, name, choice, db,
                               progress=lambda p, m: print(f"[{p:3d}%] {m}"))
