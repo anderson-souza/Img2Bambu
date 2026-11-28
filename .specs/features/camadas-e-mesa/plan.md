@@ -2,8 +2,8 @@
 
 **Approved**: 2026-11-28 - user: "aprovado"
 **Settled mid-build:** none
-**Review:**
-**Fix pass:**
+**Review:** sent at 3a655e6
+**Fix pass:** done - rótulos e prévia 3D só arredondam quando a exportação usará o Bambu Studio (executável, processo e filamento), com teste; prévia 3D refeita na hora com a aba aberta ao trocar processo ganhou teste e só reconstrói quando a camada muda; aviso no singular "(1 camada)". Não mudou: casa decimal do total da prévia 3D (comportamento anterior)
 
 ## Problem
 

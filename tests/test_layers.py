@@ -31,6 +31,8 @@ def test_fit_heights_warns_only_what_changed():
     assert (p.base_mm, p.relief_mm) == pytest.approx((10.0, 0.6))
     assert notes == ["Relevo ajustado à camada de 0.2 mm: 0.5 → 0.6 mm (3 camadas)."]
     assert pipeline.fit_heights(Params(base_mm=2, relief_mm=1), proc)[1] == []
+    assert pipeline.fit_heights(Params(base_mm=2, relief_mm=0.25), proc)[1] == [
+        "Relevo ajustado à camada de 0.2 mm: 0.25 → 0.2 mm (1 camada)."]
 
 
 @pytest.mark.parametrize("proc", [{}, {"layer_height": "0.2"},

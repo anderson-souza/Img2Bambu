@@ -47,7 +47,7 @@ def fit_heights(params: Params, process):
     if nr == 0:
         raise ValueError(f"Relevo de {params.relief_mm:g} mm é menor que meia camada ({layer:g} mm): "
                          "a cor não seria impressa.")
-    notes = [f"{what} à camada de {layer:g} mm: {asked:g} → {got:g} mm ({n} camadas)."
+    notes = [f"{what} à camada de {layer:g} mm: {asked:g} → {got:g} mm ({n} camada{'s' if n != 1 else ''})."
              for what, asked, got, n in (("Base ajustada", params.base_mm, base, nb),
                                          ("Relevo ajustado", params.relief_mm, relief, nr))
              if abs(asked - got) > 1e-6]

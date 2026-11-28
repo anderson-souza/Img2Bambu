@@ -12,10 +12,10 @@ Estados: `aberto` → `refinado` (pontos decididos) → `feito` (link do PR). Ao
 | 1 | Presets completos no 3MF | P0 | medido | feito ([#17](https://github.com/anderson-souza/Img2Bambu/pull/17)) |
 | 2 | Posição da prime tower | P0 | medido | feito ([#17](https://github.com/anderson-souza/Img2Bambu/pull/17)) |
 | 3 | `--check` que não esconde falhas | P0 | medido + código | feito ([#17](https://github.com/anderson-souza/Img2Bambu/pull/17)) |
-| 4 | Alturas múltiplas da camada | P1 | medido | aberto |
+| 4 | Alturas múltiplas da camada | P1 | medido | refinado (`features/camadas-e-mesa`, branch `feat/camadas-e-mesa`) |
 | 5 | Conferência pelo gcode | P1 | proposta | aberto |
 | 6 | Limites pelo bico real | P1 | código | aberto |
-| 7 | Tipo de mesa | P1 | medido | aberto |
+| 7 | Tipo de mesa | P1 | medido | refinado (`features/camadas-e-mesa`, branch `feat/camadas-e-mesa`) |
 | 8 | Filamento por cor e presets do usuário | P2 | código | aberto |
 | 9 | 3MF genérico sem Bambu Studio | P2 | código | aberto |
 | 10 | Dois bicos e áreas excluídas | P2 | presets + código | aberto |

@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
         self.saved_state = None         # project.settings at the last save or opening
         self.kept_presets = "", "", "", ""  # names of the opened project while no presets are installed
         self.rgba = None
+        self.layers = None              # (layer, first layer) the 3D model was built for; None = typed heights
         self.analysis = None
         self.palette = None
         self.fresh_image = True
@@ -232,6 +233,8 @@ class MainWindow(QMainWindow):
             cb.setMinimumContentsLength(18)
         self.cb_machine.currentTextChanged.connect(self.machine_changed)
         self.cb_process.currentTextChanged.connect(self.process_changed)
+        self.cb_filament.currentTextChanged.connect(self.process_changed)
+        self.ed_exe.textChanged.connect(self.process_changed)
         f.addRow("Impressora:", self.cb_machine)
         f.addRow("Processo:", self.cb_process)
         f.addRow("Filamento:", self.cb_filament)
@@ -305,8 +308,12 @@ class MainWindow(QMainWindow):
         self.cb_plate.setCurrentText(keep if keep in plates else default)
 
     def process_preset(self):
+        """The process the export will use, or None when it will write only STLs (same test as `generate`)."""
         name = self.cb_process.currentText()
-        return self.db.resolve("process", name) if self.db and self.db.ok and name else None
+        exe = os.path.expanduser(self.ed_exe.text().strip())
+        if not (exe and os.path.isfile(exe) and self.db and self.db.ok and name and self.cb_filament.currentText()):
+            return None
+        return self.db.resolve("process", name)
 
     def fitted_params(self):
         """Params with base and relief as they will print; raises ValueError for a relief under half a layer."""
@@ -327,7 +334,9 @@ class MainWindow(QMainWindow):
 
     def process_changed(self):
         self.update_layers()
-        if self.analysis is None:
+        layers = pipeline.layer_heights(self.process_preset() or {})
+        # why: a filament or executable change that keeps the heights must not rebuild the 3D model
+        if self.analysis is None or layers == self.layers:
             return
         if self.tabs.currentWidget() is self.view3d:
             self.run_model()
@@ -581,6 +590,7 @@ class MainWindow(QMainWindow):
     def run_model(self):
         self.req3d += 1
         self.dirty3d = False
+        self.layers = pipeline.layer_heights(self.process_preset() or {})
         try:
             params = self.fitted_params()
         except ValueError as e:

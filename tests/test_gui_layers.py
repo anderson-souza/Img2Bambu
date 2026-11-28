@@ -24,6 +24,9 @@ def win(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(bambu, "PresetDB", lambda: RealDB(root=str(tmp_path)))
     w = MainWindow()
     w.settings.setValue = lambda *a: None
+    exe = tmp_path / "exe"
+    exe.write_text("")
+    w.ed_exe.setText(str(exe))      # why: without an executable the export writes only STLs and rounds nothing
     settle(qapp, w)
     yield w
     w.close()
@@ -116,3 +119,26 @@ def test_fitted_params_match_the_pipeline(win):
     p = win.fitted_params()
     assert p.relief_mm == pytest.approx(0.4)
     assert pipeline.fit_heights(win.read_params(), win.process_preset())[0] == p
+
+
+def test_without_executable_window_follows_the_stl_only_export(qapp, win):
+    win.sp_base.setValue(1.1)
+    win.sp_relief.setValue(0.5)
+    win.ed_exe.setText("")
+    assert (win.lbl_base_layers.text(), win.lbl_relief_layers.text()) == ("", "")
+    load(qapp, win)
+    win.tabs.setCurrentWidget(win.view3d)
+    settle(qapp, win)
+    assert max(m.hi[2] for m in win.view3d.meshes) == pytest.approx(1.6)
+
+
+def test_process_change_rebuilds_the_open_3d_tab_at_once(qapp, win):
+    win.sp_base.setValue(2.0)
+    win.sp_relief.setValue(0.5)
+    load(qapp, win)
+    win.tabs.setCurrentWidget(win.view3d)
+    settle(qapp, win)
+    win.cb_process.setCurrentText("P048")
+    settle(qapp, win)
+    assert win.dirty3d is False
+    assert max(m.hi[2] for m in win.view3d.meshes) == pytest.approx(1.92 + 0.48)
