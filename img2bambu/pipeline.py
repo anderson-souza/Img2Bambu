@@ -1,12 +1,12 @@
 import os
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from PIL import Image
 
 from . import bambu, export3mf, geometry, segment, tower
-from .params import Palette, Params, hex_color
+from .params import Palette, Params, hex_color, snap_layers
 
 
 @dataclass
@@ -16,6 +16,7 @@ class BambuChoice:
     process: str
     filament: str
     check: bool = False
+    plate: str = ""             # empty = the printer's default plate
 
 
 @dataclass
@@ -26,6 +27,31 @@ class Result:
     check: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
     errors: list = field(default_factory=list)
+
+
+def layer_heights(process):
+    """(layer, first layer) of a resolved process preset, or None when it does not say."""
+    try:
+        return float(process["layer_height"]), float(process["initial_layer_print_height"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def fit_heights(params: Params, process):
+    """Params with base and relief on whole layers of the process, and the warnings of what changed."""
+    lh = layer_heights(process or {})
+    if lh is None or lh[0] <= 0:
+        return params, []
+    layer, first = lh
+    base, nb, relief, nr = snap_layers(params.base_mm, params.relief_mm, layer, first)
+    if nr == 0:
+        raise ValueError(f"Relevo de {params.relief_mm:g} mm é menor que meia camada ({layer:g} mm): "
+                         "a cor não seria impressa.")
+    notes = [f"{what} à camada de {layer:g} mm: {asked:g} → {got:g} mm ({n} camada{'s' if n != 1 else ''})."
+             for what, asked, got, n in (("Base ajustada", params.base_mm, base, nb),
+                                         ("Relevo ajustado", params.relief_mm, relief, nr))
+             if abs(asked - got) > 1e-6]
+    return replace(params, base_mm=base, relief_mm=relief), notes
 
 
 def render(an, palette: Palette, params: Params):
@@ -43,11 +69,19 @@ def export(an, palette: Palette, params: Params, outdir, basename, choice: Bambu
     if choice and choice.exe and bambu.is_flatpak(choice.exe) and not bambu.sandbox_sees(outdir):
         raise RuntimeError(f"O Bambu Studio (Flatpak) não acessa a pasta de saída: {outdir}. "
                            "Escolha uma dentro da sua pasta pessoal.")
+    notes = []
+    if choice and choice.exe:
+        db = db or bambu.PresetDB()
+        params, notes = fit_heights(params, db.resolve("process", choice.process))
+        plates, default = db.plates(choice.machine)
+        choice = replace(choice, plate=choice.plate or default)
+        if choice.plate not in plates:
+            raise ValueError(f"Mesa não aceita por {choice.machine}: {choice.plate}.")
     progress(5, "Separando cores…")
     sil_m, masks, prev = render(an, palette, params)
     progress(30, "Gerando malhas 3D…")
     parts = geometry.build_parts(sil_m, masks, palette, params)
-    res = Result(stls=[])
+    res = Result(stls=[], warnings=notes)
     progress(55, "Salvando STLs…")
     res.stls = export3mf.write_stls(parts, outdir, basename)
     res.preview = os.path.join(outdir, f"{basename}_preview.png")
@@ -59,7 +93,6 @@ def export(an, palette: Palette, params: Params, outdir, basename, choice: Bambu
         res.warnings.append("Projeto Bambu não gerado (Bambu Studio ausente ou desativado): apenas STLs.")
         progress(100, "Concluído (somente STLs).")
         return res
-    db = db or bambu.PresetDB()
     work = bambu.work_dir()
     try:
         _export_bambu(parts, colors, outdir, basename, choice, db, work, res, progress)
@@ -96,7 +129,11 @@ def _export_bambu(parts, colors, outdir, basename, choice, db, work, res, progre
     progress(65, "Criando projeto no Bambu Studio…")
     res.project = os.path.join(outdir, f"{basename}.3mf")
     bambu.export_project(choice.exe, db, minimal, res.project, choice.machine, choice.process,
-                         choice.filament, colors, _place_tower(parts, choice, db, res), workdir=work)
+                         choice.filament, colors, _place_tower(parts, choice, db, res), workdir=work,
+                         plate=choice.plate)
+    if db.plate_temp(choice.filament, choice.plate) == 0:
+        res.errors.append(f"O filamento {choice.filament} não tem temperatura para a mesa {choice.plate}: "
+                          "escolha outra mesa ou filamento.")
     if choice.check:
         progress(80, "Verificando (fatiando)…")
         res.check = bambu.slice_check(choice.exe, res.project, workdir=os.path.join(work, "slice"))

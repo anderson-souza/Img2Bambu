@@ -10,8 +10,11 @@ Imagem (PNG/JPG) → projeto 3MF multicor para Bambu Studio: base com a silhueta
 
 Fluxo na interface: Abrir imagem → ajustar nº de cores / base / mesclar / filtro de reflexo → dimensões → impressora, processo e filamento → **Gerar 3MF** → **Abrir no Bambu Studio**.
 
+- Base e relevo são arredondados para camadas inteiras do processo (a base conta a primeira camada); ao lado de cada campo aparece a altura que será impressa, ex.: "= 0,6 mm, 3 camadas". Relevo menor que meia camada é recusado. Sem Bambu Studio, valem os valores digitados.
+- Mesa: o padrão é o da impressora (`Textured PEI Plate` nas Bambu); na linha de comando, `--plate "Cool Plate"`. Se o filamento não tem temperatura para a mesa (ex.: PETG na Cool Plate), o projeto é gravado com erro.
+
 ### Projetos
-**Arquivo → Salvar projeto** (Ctrl+S) grava um `.i2b` com a imagem original, as cores e mesclagens, as dimensões, os presets escolhidos e o nome do arquivo gerado. **Arquivo → Abrir projeto…** (Ctrl+O) traz tudo de volta, com as cores idênticas, também em outro computador.
+**Arquivo → Salvar projeto** (Ctrl+S) grava um `.i2b` com a imagem original, as cores e mesclagens, as dimensões, os presets e a mesa escolhidos e o nome do arquivo gerado. **Arquivo → Abrir projeto…** (Ctrl+O) traz tudo de volta, com as cores idênticas, também em outro computador.
 
 - A pasta de saída e o executável do Bambu Studio não vão no arquivo; ao abrir, a saída vira `img2bambu_saida` ao lado do projeto.
 - Presets que não existem no computador são trocados pelo padrão, com aviso. Sem nenhum preset instalado, os nomes originais são mantidos.

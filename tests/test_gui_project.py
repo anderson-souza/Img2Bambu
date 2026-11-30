@@ -680,7 +680,8 @@ def test_substitutions_in_log(elsewhere):
 def test_saving_writes_substitutes(elsewhere, custom):
     assert content(custom[1])["presets"]["machine"] == "M1"
     assert elsewhere.save_project()
-    assert content(custom[1])["presets"] == {"machine": A1, "process": "P a1 fino", "filament": "F a1 seda"}
+    assert content(custom[1])["presets"] == {"machine": A1, "process": "P a1 fino", "filament": "F a1 seda",
+                                           "plate": "Textured PEI Plate"}
 
 
 def test_no_presets_keeps_names(qapp, make_win, dialogs, custom):
@@ -690,7 +691,7 @@ def test_no_presets_keeps_names(qapp, make_win, dialogs, custom):
     settle(qapp, w)
     assert w.save_project()
     d = content(custom[1])
-    assert d["presets"] == {"machine": "M1", "process": "P um", "filament": "F um"}
+    assert d["presets"] == {"machine": "M1", "process": "P um", "filament": "F um", "plate": "Textured PEI Plate"}
     assert d["params"]["width_mm"] == 60
 
 
@@ -700,14 +701,14 @@ def test_no_presets_warns_once(qapp, make_win, dialogs, custom):
     assert len(dialogs.shown) == 1 and dialogs.shown[0][0] == "warning"
     assert dialogs.shown[0][1].splitlines()[1:] == [
         "Impressora: 'M1' → mantido no projeto", "Processo: 'P um' → mantido no projeto",
-        "Filamento: 'F um' → mantido no projeto"]
+        "Filamento: 'F um' → mantido no projeto", "Mesa: 'Textured PEI Plate' → mantido no projeto"]
 
 
 def test_empty_preset_keeps_selection(qapp, make_win, dialogs, img, tmp_path):
     sender, path = make_win({}), tmp_path / "x.i2b"
     open_img(qapp, sender, dialogs, img)
     save(sender, dialogs, path)
-    assert content(path)["presets"] == {"machine": "", "process": "", "filament": ""}
+    assert content(path)["presets"] == {"machine": "", "process": "", "filament": "", "plate": ""}
     w = make_win()
     w.cb_machine.setCurrentText("M1")
     w.cb_process.setCurrentText("P um")

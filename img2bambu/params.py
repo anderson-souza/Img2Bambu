@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass, field
 
 
@@ -72,3 +73,15 @@ class Palette:
 
 def hex_color(rgb):
     return "#{:02X}{:02X}{:02X}".format(*[int(c) for c in rgb])
+
+
+def _nearest(x):
+    # invariant: ties go up; rounding first keeps 0.3 / 0.2 = 1.4999... a tie
+    return math.floor(round(x, 6) + 0.5)
+
+
+def snap_layers(base_mm, relief_mm, layer, first):
+    """(base, base layers, relief, relief layers) as printed: base = first + k layers, relief = n layers."""
+    k = max(0, _nearest((base_mm - first) / layer))
+    n = _nearest(relief_mm / layer)
+    return round(first + k * layer, 4), k + 1, round(n * layer, 4), n

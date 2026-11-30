@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from .. import bambu, pipeline, preview3d, project, segment
 from ..history import History, Snapshot
-from ..params import LIMITS, Params
+from ..params import LIMITS, Params, snap_layers
 from .color_row import ColorRow
 from .image_view import ImageView
 from .view3d import View3D
@@ -43,7 +43,7 @@ from .worker import Task
 PROJECT_FILTER = f"Projeto Img2Bambu (*{project.SUFFIX})"
 TITLE = "Img2Bambu — imagem para 3MF multicor"
 DEFAULT_MACHINE = "Bambu Lab A1 0.4 nozzle"
-PRESETS = "Impressora", "Processo", "Filamento"
+PRESETS = "Impressora", "Processo", "Filamento", "Mesa"
 IMG_FILTER = "Imagens (*.png *.jpg *.jpeg *.webp *.bmp)"
 
 
@@ -59,8 +59,9 @@ class MainWindow(QMainWindow):
         self.image = None               # (name, file bytes as loaded), None before the first image
         self.project_path = None
         self.saved_state = None         # project.settings at the last save or opening
-        self.kept_presets = "", "", ""  # names of the opened project while no presets are installed
+        self.kept_presets = "", "", "", ""  # names of the opened project while no presets are installed
         self.rgba = None
+        self.layers = None              # (layer, first layer) the 3D model was built for; None = typed heights
         self.analysis = None
         self.palette = None
         self.fresh_image = True
@@ -123,7 +124,8 @@ class MainWindow(QMainWindow):
         }
         self._menu()
         for signal in (self.cb_machine.currentTextChanged, self.cb_process.currentTextChanged,
-                       self.cb_filament.currentTextChanged, self.ck_check.toggled, self.ed_name.textChanged):
+                       self.cb_filament.currentTextChanged, self.cb_plate.currentTextChanged, self.ck_check.toggled,
+                       self.ed_name.textChanged):
             signal.connect(self.update_title)
         self.last = self.snapshot()
         QShortcut(QKeySequence("Ctrl+Z"), self, self.undo)
@@ -207,9 +209,13 @@ class MainWindow(QMainWindow):
         f.addRow("Largura:", self.sp_w)
         self.lbl_h = QLabel("—"); f.addRow("Altura (proporcional):", self.lbl_h)
         self.sp_base = self._dspin("base_mm", 0.5, " mm")
-        f.addRow("Espessura da base:", self.sp_base)
         self.sp_relief = self._dspin("relief_mm", 0.2, " mm")
-        f.addRow("Relevo das cores:", self.sp_relief)
+        self.lbl_base_layers, self.lbl_relief_layers = QLabel(), QLabel()
+        for text, sp, lbl in (("Espessura da base:", self.sp_base, self.lbl_base_layers),
+                              ("Relevo das cores:", self.sp_relief, self.lbl_relief_layers)):
+            row = QHBoxLayout(); row.addWidget(sp); row.addWidget(lbl, 1)
+            sp.valueChanged.connect(self.update_layers)
+            f.addRow(text, row)
         return g
 
     def _group_bambu(self):
@@ -220,14 +226,19 @@ class MainWindow(QMainWindow):
         row.addWidget(self.ed_exe); row.addWidget(b)
         f.addRow("Executável:", row)
         self.cb_machine, self.cb_process, self.cb_filament = QComboBox(), QComboBox(), QComboBox()
-        for cb in (self.cb_machine, self.cb_process, self.cb_filament):
+        self.cb_plate = QComboBox()
+        for cb in (self.cb_machine, self.cb_process, self.cb_filament, self.cb_plate):
             cb.setMaxVisibleItems(25)
             cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             cb.setMinimumContentsLength(18)
         self.cb_machine.currentTextChanged.connect(self.machine_changed)
+        self.cb_process.currentTextChanged.connect(self.process_changed)
+        self.cb_filament.currentTextChanged.connect(self.process_changed)
+        self.ed_exe.textChanged.connect(self.process_changed)
         f.addRow("Impressora:", self.cb_machine)
         f.addRow("Processo:", self.cb_process)
         f.addRow("Filamento:", self.cb_filament)
+        f.addRow("Mesa:", self.cb_plate)
         self.ck_check = QCheckBox("Verificar fatiando após gerar (+~20 s)")
         self.ck_check.setChecked(self.settings.value("check", "true") == "true")
         f.addRow(self.ck_check)
@@ -291,6 +302,46 @@ class MainWindow(QMainWindow):
             if i < 0:
                 i = cb.findText(default or "")
             cb.setCurrentIndex(max(i, 0))
+        plates, default = self.db.plates(machine)
+        keep = self.settings.value("plate") if restore else self.cb_plate.currentText()
+        self.cb_plate.clear(); self.cb_plate.addItems(plates)
+        self.cb_plate.setCurrentText(keep if keep in plates else default)
+
+    def process_preset(self):
+        """The process the export will use, or None when it will write only STLs (same test as `generate`)."""
+        name = self.cb_process.currentText()
+        exe = os.path.expanduser(self.ed_exe.text().strip())
+        if not (exe and os.path.isfile(exe) and self.db and self.db.ok and name and self.cb_filament.currentText()):
+            return None
+        return self.db.resolve("process", name)
+
+    def fitted_params(self):
+        """Params with base and relief as they will print; raises ValueError for a relief under half a layer."""
+        return pipeline.fit_heights(self.read_params(), self.process_preset())[0]
+
+    def update_layers(self):
+        lh = pipeline.layer_heights(self.process_preset() or {})
+        if lh is None or lh[0] <= 0:
+            self.lbl_base_layers.clear(); self.lbl_relief_layers.clear()
+            return
+        base, nb, relief, nr = snap_layers(self.sp_base.value(), self.sp_relief.value(), *lh)
+
+        def text(mm, n):
+            mm = f"{mm:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+            return f"= {mm} mm, {n} camada{'s' if n != 1 else ''}"
+        self.lbl_base_layers.setText(text(base, nb))
+        self.lbl_relief_layers.setText(text(relief, nr) if nr else "⚠ menos de meia camada")
+
+    def process_changed(self):
+        self.update_layers()
+        layers = pipeline.layer_heights(self.process_preset() or {})
+        # why: a filament or executable change that keeps the heights must not rebuild the 3D model
+        if self.analysis is None or layers == self.layers:
+            return
+        if self.tabs.currentWidget() is self.view3d:
+            self.run_model()
+        else:
+            self.dirty3d = True
 
     # ---------- image / analysis ----------
     def open_image(self):
@@ -539,7 +590,13 @@ class MainWindow(QMainWindow):
     def run_model(self):
         self.req3d += 1
         self.dirty3d = False
-        t = Task(self.req3d, preview3d.build, self.analysis, copy.deepcopy(self.palette), self.read_params())
+        self.layers = pipeline.layer_heights(self.process_preset() or {})
+        try:
+            params = self.fitted_params()
+        except ValueError as e:
+            self.view3d.show_message(str(e))
+            return
+        t = Task(self.req3d, preview3d.build, self.analysis, copy.deepcopy(self.palette), params)
         t.signals.done.connect(self.model_done)
         t.signals.failed.connect(self.model_failed)
         self.pool.start(t)
@@ -602,6 +659,7 @@ class MainWindow(QMainWindow):
             sp.blockSignals(True); sp.setValue(v); sp.blockSignals(False)
         self.ck_lines.blockSignals(True); self.ck_lines.setChecked(st.values[-1]); self.ck_lines.blockSignals(False)
         self.read_params()
+        self.update_layers()
         self.debounce.stop()
         self.disarm()
         self.req += 1                  # why: drops a detection still running with the undone values
@@ -624,11 +682,11 @@ class MainWindow(QMainWindow):
 
     # ---------- project ----------
     def current_project(self):
-        presets = [cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament)]
+        presets = [cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament, self.cb_plate)]
         if not (self.db and self.db.ok):
             presets = self.kept_presets
-        return project.Project(*self.image, self.read_params(), self.palette, self.analysis, *presets,
-                               self.ck_check.isChecked(), self.ed_name.text())
+        return project.Project(*self.image, self.read_params(), self.palette, self.analysis, *presets[:3],
+                               self.ck_check.isChecked(), self.ed_name.text(), presets[3])
 
     def unsaved(self):
         # why: without a project nobody asked to keep the work, so there is nothing to warn about
@@ -732,6 +790,7 @@ class MainWindow(QMainWindow):
         self.cb_bg.blockSignals(False); self.ck_lines.blockSignals(False)
         for sp in self.param_fields.values():
             sp.blockSignals(False)
+        self.update_layers()
         self.ck_check.setChecked(p.check)
         self.ed_name.setText(p.name)
         self.ed_out.setText(os.path.join(os.path.dirname(os.path.abspath(path)), "img2bambu_saida"))
@@ -753,7 +812,7 @@ class MainWindow(QMainWindow):
 
     def apply_presets(self, p):
         """Selects the project's presets; returns [(what, missing name, substitute or None)]."""
-        want = p.machine, p.process, p.filament
+        want = p.machine, p.process, p.filament, p.plate
         if not (self.db and self.db.ok):
             self.kept_presets = want
             return [(what, name, None) for what, name in zip(PRESETS, want, strict=True) if name]
@@ -768,7 +827,10 @@ class MainWindow(QMainWindow):
             i = cb.findText(name)
             if i >= 0:
                 cb.setCurrentIndex(i)
-        got = (cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament))
+        # why: a file without a plate gets the printer's default, not the plate left from the previous project
+        plate = p.plate if self.cb_plate.findText(p.plate) >= 0 else self.db.plates(self.cb_machine.currentText())[1]
+        self.cb_plate.setCurrentText(plate)
+        got = (cb.currentText() for cb in (self.cb_machine, self.cb_process, self.cb_filament, self.cb_plate))
         return [(what, name, g) for what, name, g in zip(PRESETS, want, got, strict=True) if name and name != g]
 
     def warn_presets(self, missing):
@@ -807,9 +869,11 @@ class MainWindow(QMainWindow):
         if exe and os.path.isfile(exe) and self.db and self.db.ok and self.cb_process.currentText() \
                 and self.cb_filament.currentText():
             choice = pipeline.BambuChoice(exe, self.cb_machine.currentText(), self.cb_process.currentText(),
-                                          self.cb_filament.currentText(), self.ck_check.isChecked())
+                                          self.cb_filament.currentText(), self.ck_check.isChecked(),
+                                          self.cb_plate.currentText())
         for k, v in (("exe", exe), ("machine", self.cb_machine.currentText()),
                      ("process", self.cb_process.currentText()), ("filament", self.cb_filament.currentText()),
+                     ("plate", self.cb_plate.currentText()),
                      ("check", "true" if self.ck_check.isChecked() else "false")):
             self.settings.setValue(k, v)
         self.busy_export = True
